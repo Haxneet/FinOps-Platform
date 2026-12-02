@@ -2,8 +2,18 @@
 #Business logic for Module 1: Cloud Service Pricing Explorer.
 import json
 import math
+
+from pathlib import Path
+from datetime import datetime, timezone
 from common.floci import client
 
+# defines the location of the reusable pricing catalog
+PRICING_FILE = (
+    Path(__file__).resolve().parent.parent
+    / "data"
+    / "pricing"
+    / "pricing_catalog.json"
+)
 
 #this function retrieves the AWS services supported by the floci pricing api
 def get_available_services() -> list[dict]:
@@ -158,3 +168,80 @@ def parse_pricing(products: list[dict]) -> list[dict]:
                 pricing_records.append(record)
 
     return pricing_records
+
+
+
+# stores retrieved pricing records in a local JSON file
+def save_pricing_data(records: list[dict]) -> Path:
+
+    # create the pricing directory if it does not exist
+    PRICING_FILE.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    # include metadata about the stored pricing information
+    catalog = {
+        "source": "Floci Pricing API",
+        "currency": "USD",
+        "retrieved_at": datetime.now(
+            timezone.utc
+        ).isoformat(),
+        "record_count": len(records),
+        "records": records,
+    }
+
+    # write to a temporary file before replacing the catalog
+    temporary_file = PRICING_FILE.with_suffix(".tmp")
+
+    with temporary_file.open("w", encoding="utf-8") as file:
+        json.dump(catalog, file, indent=2)
+
+    temporary_file.replace(PRICING_FILE)
+
+    return PRICING_FILE
+
+
+# retrieves previously stored pricing information
+def load_pricing_data() -> list[dict]:
+
+    # return an empty list if no pricing catalog exists
+    if not PRICING_FILE.exists():
+        return []
+
+    # read the stored JSON pricing catalog
+    with PRICING_FILE.open("r", encoding="utf-8") as file:
+        catalog = json.load(file)
+
+    return catalog.get("records", [])
+
+
+
+# retrieves and stores pricing for all supported services
+def refresh_pricing_catalog() -> list[dict]:
+
+    services = get_available_services()
+
+    all_records = []
+
+    for service in services:
+
+        service_code = service["ServiceCode"]
+
+        # retrieve product information
+        products = get_products(service_code)
+
+        # extract pricing information
+        records = parse_pricing(products)
+
+        # combine pricing records from all services
+        all_records.extend(records)
+
+    # avoid overwriting an existing catalog with empty data
+    if not all_records:
+        raise ValueError("No pricing records were retrieved.")
+
+    # store the complete pricing catalog
+    save_pricing_data(all_records)
+
+    return all_records
