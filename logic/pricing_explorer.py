@@ -1,7 +1,9 @@
 
 #Business logic for Module 1: Cloud Service Pricing Explorer.
-
+import json
+import math
 from common.floci import client
+
 
 #this function retrieves the AWS services supported by the floci pricing api
 def get_available_services() -> list[dict]:
@@ -21,6 +23,7 @@ def get_available_services() -> list[dict]:
 
     return services
 
+
 #this function determines which configuration options are relevant to the selected service
 "as each aws service has different pricing attributes"
 def get_service_attributes(service_code: str) -> list[str]:
@@ -32,6 +35,7 @@ def get_service_attributes(service_code: str) -> list[str]:
             return service.get("AttributeNames", [])
 
     return []
+
 
 #this function retrieves the possible values for a specific attributes
 def get_attribute_values(
@@ -53,3 +57,104 @@ def get_attribute_values(
             values.append(attribute["Value"])
 
     return sorted(set(values))
+
+
+# retrieves product records based on the selected service and filters
+def get_products(
+    service_code: str,
+    filters: dict[str, str] | None = None,
+) -> list[dict]:
+
+    pricing = client("pricing")
+    paginator = pricing.get_paginator("get_products")
+
+    # convert the selected filters into the format required by AWS
+    api_filters = []
+
+    for field, value in (filters or {}).items():
+        api_filters.append({
+            "Type": "TERM_MATCH",
+            "Field": field,
+            "Value": value,
+        })
+
+    products = []
+
+    # retrieve all matching product records
+    for page in paginator.paginate(
+        ServiceCode=service_code,
+        Filters=api_filters,
+    ):
+        for item in page.get("PriceList", []):
+
+            # convert the JSON string into a Python dictionary
+            product = json.loads(item)
+            products.append(product)
+
+    return products
+
+
+
+# extracts relevant pricing information from the product records
+def parse_pricing(products: list[dict]) -> list[dict]:
+
+    pricing_records = []
+
+    for item in products:
+
+        # retrieve the product and its configuration attributes
+        product = item.get("product", {})
+        attributes = product.get("attributes", {})
+
+        # retrieve the on-demand pricing terms
+        on_demand = item.get("terms", {}).get("OnDemand", {})
+
+        for term in on_demand.values():
+
+            # each product can have multiple pricing dimensions
+            dimensions = term.get("priceDimensions", {})
+
+            for dimension in dimensions.values():
+
+                # retrieve the price in USD
+                usd_price = dimension.get(
+                    "pricePerUnit", {}
+                ).get("USD")
+
+                # skip missing or invalid prices
+                try:
+                    price = float(usd_price)
+                except (TypeError, ValueError):
+                    continue
+
+                if not math.isfinite(price) or price < 0:
+                    continue
+
+                # create a simplified pricing record
+                record = {
+                    "service": item.get("serviceCode"),
+                    "sku": product.get("sku"),
+                    "product_family": product.get("productFamily"),
+                    "region": attributes.get("regionCode"),
+                    "location": attributes.get("location"),
+                    "instance_type": attributes.get("instanceType"),
+                    "operating_system": attributes.get("operatingSystem"),
+                    "tenancy": attributes.get("tenancy"),
+                    "storage_class": attributes.get("storageClass"),
+                    "volume_type": attributes.get("volumeType"),
+                    "group": attributes.get("group"),
+                    "group_description": attributes.get("groupDescription"),
+                    "description": dimension.get("description"),
+                    "unit": dimension.get("unit"),
+                    "price_usd": price,
+                    "begin_range": dimension.get("beginRange"),
+                    "end_range": dimension.get("endRange"),
+                    "rate_code": dimension.get("rateCode"),
+                    "effective_date": term.get("effectiveDate"),
+                    "pricing_model": "On-Demand",
+                    "source": "Floci Pricing API",
+                }
+
+                pricing_records.append(record)
+
+    return pricing_records
