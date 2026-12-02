@@ -6,9 +6,10 @@ from logic.pricing_explorer import (
     get_products,
     parse_pricing,
     load_pricing_data,
+    calculate_estimated_cost
 )
 import streamlit as st # type: ignore
-import pandas as pd
+import pandas as pd # type: ignore
 
 from common.banners import data_source_notice
 
@@ -153,8 +154,188 @@ for attribute, label in attribute_labels.items():
         selected_filters[attribute] = selected_value
 
 
-# temporarily display the selected filters for testing
-st.subheader("Selected Filters")
-st.json(selected_filters)
+#filter section
+st.divider()
+st.subheader("Pricing Results")
+
+# retrieve pricing based on the selected configurations
+try:
+    products = get_products(
+        selected_service,
+        selected_filters,
+    )
+
+    results = parse_pricing(products)
+
+except Exception as error:
+    st.error(f"Unable to retrieve pricing: {error}")
+    st.stop()
+
+# handle configurations without available pricing
+if not results:
+    st.warning(
+        "No pricing records are available for the "
+        "selected configuration in the Floci catalog."
+    )
+    st.stop()
+
+st.success(
+    f"Found {len(results)} matching pricing record(s)."
+)
+
+# convert pricing records into a dataframe
+pricing_df = pd.DataFrame(results)
 
 
+
+# define columns relevant to each AWS service
+service_columns = {
+    "AmazonEC2": [
+        "instance_type",
+        "operating_system",
+        "tenancy",
+    ],
+    "AmazonS3": [
+        "storage_class",
+        "volume_type",
+    ],
+    "AWSLambda": [
+        "group",
+        "group_description",
+    ],
+}
+
+# columns shared by all AWS services
+common_columns = [
+    "region",
+    "pricing_model",
+    "unit",
+    "price_usd",
+    "source",
+]
+
+# combine service-specific and shared columns
+display_columns = (
+    service_columns.get(selected_service, [])
+    + common_columns
+)
+
+# define user-friendly column names
+column_names = {
+    "instance_type": "Instance Type",
+    "operating_system": "Operating System",
+    "tenancy": "Tenancy",
+    "storage_class": "Storage Class",
+    "volume_type": "Volume Type",
+    "group": "Pricing Group",
+    "group_description": "Description",
+    "region": "Region",
+    "pricing_model": "Pricing Model",
+    "unit": "Billing Unit",
+    "price_usd": "Unit Price (USD)",
+    "source": "Pricing Source",
+}
+
+# prepare the pricing table
+display_df = pricing_df[display_columns].rename(
+    columns=column_names
+)
+
+# display the pricing table
+st.dataframe(
+    display_df,
+    use_container_width=True,
+    hide_index=True,
+    column_config={
+        "Unit Price (USD)": st.column_config.NumberColumn(
+            format="%.7f"
+        )
+    },
+)
+
+
+
+st.divider()
+
+st.subheader("Monthly Cost Estimator")
+
+# allow the user to select a pricing record
+selected_index = st.selectbox(
+    "Select a resource to estimate",
+    options=range(len(results)),
+    format_func=lambda index: (
+        results[index].get("description")
+        or results[index]["sku"]
+    ),
+)
+
+selected_record = results[selected_index]
+
+unit = selected_record["unit"]
+
+# display usage inputs based on the billing unit
+if unit == "Hrs":
+
+    quantity = st.number_input(
+        "Monthly operating hours (one instance)",
+        min_value=0,
+        max_value=744,
+        value=730,
+        step=1,
+    )
+
+elif unit == "GB-Mo":
+
+    quantity = st.number_input(
+        "Monthly storage usage (GB-months)",
+        min_value=0.0,
+        value=100.0,
+        step=10.0,
+    )
+
+elif unit == "Requests":
+
+    quantity = st.number_input(
+        "Monthly requests",
+        min_value=0,
+        value=1000000,
+        step=100000,
+    )
+
+else:
+
+    quantity = st.number_input(
+        f"Monthly usage ({unit})",
+        min_value=0.0,
+        value=1.0,
+    )
+
+# calculate and display the estimated monthly cost
+try:
+
+    estimated_cost = calculate_estimated_cost(
+        selected_record,
+        quantity,
+    )
+
+    col1, col2 = st.columns(2)
+
+    col1.metric(
+        "Unit Price (USD)",
+        f"${selected_record['price_usd']:.7f}",
+    )
+
+    col2.metric(
+        "Estimated Monthly Cost",
+        f"${estimated_cost:,.2f}",
+    )
+
+except ValueError as error:
+    st.warning(str(error))
+
+# display pricing assumptions
+st.caption(
+    "Estimate based on Floci On-Demand pricing in USD. "
+    "Additional service charges, discounts, free tiers "
+    "and taxes are excluded."
+)

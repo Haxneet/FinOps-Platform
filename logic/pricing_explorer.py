@@ -245,3 +245,36 @@ def refresh_pricing_catalog() -> list[dict]:
     save_pricing_data(all_records)
 
     return all_records
+
+
+
+# calculates estimated cost based on a pricing record and usage
+def calculate_estimated_cost(
+    record: dict,
+    quantity: float,
+) -> float:
+
+    if not math.isfinite(quantity) or quantity < 0:
+        raise ValueError("Usage must be a finite, non-negative number.")
+
+    # retrieve the supported pricing range
+    begin_range = float(record.get("begin_range") or 0)
+
+    end_range = float(
+        record.get("end_range") or "inf"
+    )
+
+    # this calculation supports pricing starting at zero
+    if begin_range != 0:
+        raise ValueError(
+            "This pricing tier requires a tiered cost calculation."
+        )
+
+    # prevent calculations beyond the available pricing tier
+    if quantity > end_range:
+        raise ValueError(
+            "Usage exceeds the available pricing range."
+        )
+
+    # calculate the estimated cost
+    return record["price_usd"] * quantity
