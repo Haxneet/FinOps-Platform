@@ -1,0 +1,11 @@
+resource_id,resource_name,instance_type,region,avg_cpu,peak_cpu,avg_memory,peak_memory,peak_network,peak_disk,monthly_hours
+i-001,Development Server,m5.xlarge,us-east-1,15,30,20,35,15,20,730
+i-002,Testing Server,m5.large,us-east-1,10,20,15,25,10,15,730
+i-003,Production Web Server,m5.large,us-east-1,55,75,50,70,45,40,730
+i-004,Analytics Server,m5.large,us-east-1,85,98,80,95,65,70,730
+i-005,Backend API Server,t3.large,us-east-1,20,35,25,35,20,25,730
+i-006,Reporting Server,t3.medium,us-east-1,15,25,20,30,10,15,730
+i-007,Application Server,t3.medium,us-east-1,60,80,55,75,40,35,730
+i-008,Database Server,m5.xlarge,us-east-1,20,35,75,90,45,85,730
+i-009,Batch Processing Server,m5.xlarge,us-east-1,15,95,25,85,50,60,730
+i-010,Internal Tools Server,t3.small,us-east-1,10,20,15,25,10,10,730

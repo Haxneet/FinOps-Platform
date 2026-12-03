@@ -1,0 +1,11 @@
+resource_id,resource_name,service,strategy,monthly_cost,current_usage,optimized_usage,discount_percent,eligible
+opt-001,Unused Development Server,EC2,Idle Resource Removal,70.08,730,0,0,True
+opt-002,Unused Testing Server,EC2,Idle Resource Removal,30.37,730,0,0,True
+opt-003,Development Environment,EC2,Resource Scheduling,280.32,730,176,0,True
+opt-004,QA Environment,EC2,Resource Scheduling,140.16,730,176,0,True
+opt-005,Historical Application Logs,S3,Storage Optimization,230.00,10000,10000,0,True
+opt-006,Archived Reports,S3,Storage Optimization,115.00,5000,5000,0,True
+opt-007,Production Application Cluster,EC2,Commitment-Based Pricing,1800.00,730,730,25,True
+opt-008,Production Processing Cluster,EC2,Commitment-Based Pricing,1200.00,730,730,20,True
+opt-009,Critical Standby Server,EC2,Idle Resource Removal,70.08,730,0,0,False
+opt-010,Production Web Environment,EC2,Resource Scheduling,280.32,730,176,0,False
