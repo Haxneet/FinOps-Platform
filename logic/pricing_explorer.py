@@ -278,3 +278,22 @@ def calculate_estimated_cost(
 
     # calculate the estimated cost
     return record["price_usd"] * quantity
+
+
+
+
+# retrieves metadata about the stored pricing catalog
+def get_catalog_metadata() -> dict:
+
+    if not PRICING_FILE.exists():
+        return {}
+
+    with PRICING_FILE.open("r", encoding="utf-8") as file:
+        catalog = json.load(file)
+
+    return {
+        "source": catalog.get("source"),
+        "currency": catalog.get("currency"),
+        "retrieved_at": catalog.get("retrieved_at"),
+        "record_count": catalog.get("record_count", 0),
+    }

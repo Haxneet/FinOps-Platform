@@ -6,7 +6,9 @@ from logic.pricing_explorer import (
     get_products,
     parse_pricing,
     load_pricing_data,
-    calculate_estimated_cost
+    calculate_estimated_cost,
+    refresh_pricing_catalog,
+    get_catalog_metadata
 )
 import streamlit as st # type: ignore
 import pandas as pd # type: ignore
@@ -27,7 +29,58 @@ st.info(
 )
 
 # retrieve previously stored pricing records
-pricing_records = load_pricing_data()
+
+# allow users to refresh the stored pricing catalog
+if st.button(
+    "Refresh Pricing Catalog",
+    type="primary",
+):
+
+    try:
+
+        with st.spinner("Retrieving pricing from Floci..."):
+
+            updated_records = refresh_pricing_catalog()
+
+        st.success(
+            f"Pricing catalog successfully refreshed. "
+            f"{len(updated_records)} records retrieved."
+        )
+
+    except Exception:
+
+        st.error(
+            "Unable to refresh the pricing catalog. "
+            "Check that Docker and Floci are running."
+        )
+
+
+# retrieve the stored pricing records and metadata
+try:
+    pricing_records = load_pricing_data()
+    catalog_metadata = get_catalog_metadata()
+
+except (OSError, ValueError):
+
+    pricing_records = []
+    catalog_metadata = {}
+
+    st.warning(
+        "The stored pricing catalog could not be loaded. "
+        "Try refreshing the pricing catalog."
+    )
+
+
+# display the catalog retrieval timestamp
+if catalog_metadata.get("retrieved_at"):
+    st.caption(
+        "Last catalog refresh (UTC): "
+        f"{catalog_metadata['retrieved_at']}"
+    )
+else:
+
+    st.caption("No stored pricing catalog is available.")
+
 
 # retrieve the available AWS services
 try:
@@ -91,18 +144,31 @@ selected_service = st.selectbox(
 
 
 # retrieve attributes supported by the selected service
-attributes = get_service_attributes(selected_service)
+try:
+    attributes = get_service_attributes(selected_service)
 
+except Exception:
+    st.error(
+        "Unable to retrieve service attributes. "
+        "Please verify that Floci is running."
+    )
+    st.stop()
+    
 # stores the user's selected pricing filters
 selected_filters = {}
 
 # retrieve and display available regions
 if "location" in attributes:
 
-    locations = get_attribute_values(
-        selected_service,
-        "location",
-    )
+    try:
+        locations = get_attribute_values(
+            selected_service,
+            "location",
+        )
+
+    except Exception:
+        st.error("Unable to retrieve available regions.")
+        st.stop()
 
     selected_location = st.selectbox(
         "Select a region",
@@ -135,10 +201,17 @@ for attribute, label in attribute_labels.items():
         continue
 
     # retrieve the available values from Floci
-    values = get_attribute_values(
-        selected_service,
-        attribute,
-    )
+    try:
+        values = get_attribute_values(
+            selected_service,
+            attribute,
+        )
+
+    except Exception:
+        st.error(
+            f"Unable to retrieve options for {label}."
+        )
+        st.stop()
 
     if not values:
         continue
@@ -154,9 +227,10 @@ for attribute, label in attribute_labels.items():
         selected_filters[attribute] = selected_value
 
 
-#filter section
+# filter section
 st.divider()
 st.subheader("Pricing Results")
+
 
 # retrieve pricing based on the selected configurations
 try:
