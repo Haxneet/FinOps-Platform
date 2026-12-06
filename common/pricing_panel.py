@@ -14,7 +14,7 @@ def get_price_book() -> PriceBook:
 def price_book_with_refresh() -> PriceBook:
     """Load the cached price book; the sidebar button forces a new Floci query."""
     with st.sidebar:
-        if st.button("Refresh prices from Floci", use_container_width=True):
+        if st.button("Refresh prices from Floci", width="stretch"):
             get_price_book.clear()
     return get_price_book()
 
@@ -28,18 +28,22 @@ def pricing_status(book: PriceBook, prefixes: tuple[str, ...]) -> None:
             f"is a documented assumption. Check that Floci is running. ({book.floci_error})"
         )
     elif documented == 0:
-        st.success(f"Pricing: all {floci} prices on this page were retrieved from the Floci Pricing API.")
+        st.markdown(
+            f":green-badge[:material/cloud_done: Floci Pricing API] all {floci} prices on this page "
+            "were retrieved live from Floci."
+        )
     else:
-        st.info(
-            f"Pricing: {floci} price(s) retrieved from the Floci Pricing API. "
-            f"{documented} item(s) are not in Floci's pricing catalogue, so they use documented "
-            "assumptions. Each line's source is listed under 'Pricing sources'."
+        st.markdown(
+            f":green-badge[:material/cloud_done: {floci} from Floci Pricing API] "
+            f":orange-badge[:material/description: {documented} documented assumptions] "
+            "Items missing from Floci's pricing catalogue use documented values. "
+            "See *Pricing sources* at the bottom of the page."
         )
 
 
 def pricing_sources(book: PriceBook, prefixes: tuple[str, ...]) -> None:
     with st.expander("Pricing sources (Floci Pricing API vs documented assumption)"):
-        st.dataframe(book.table(prefixes), use_container_width=True, hide_index=True)
+        st.dataframe(book.table(prefixes), width="stretch", hide_index=True)
         if book.floci_reachable:
             st.caption(
                 "Services offered by the Floci Pricing API: " + ", ".join(book.floci_services)

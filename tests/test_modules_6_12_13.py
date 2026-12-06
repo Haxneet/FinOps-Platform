@@ -150,3 +150,37 @@ def test_cold_tiering_reduces_backup_cost():
     warm_only = storage.backup_retention(400, 3.0, [90], 90, None, prices=PRICES).iloc[0]["Monthly cost"]
     tiered = storage.backup_retention(400, 3.0, [90], 90, 30, prices=PRICES).iloc[0]["Monthly cost"]
     assert tiered < warm_only
+
+
+# ---- Visual helpers added with the page redesign ----
+def test_demand_profile_matches_level_shares():
+    week = scaling.demand_profile(scaling.DEFAULT_REQUIRED, scaling.DEFAULT_SHARE_PCT, 8, 2, 8)
+    assert len(week) == 168
+    counts = week["Workload level"].value_counts()
+    for level, pct in scaling.DEFAULT_SHARE_PCT.items():
+        assert abs(counts.get(level, 0) - 168 * pct / 100) <= 1
+    assert (week["Auto scaling running"] >= 2).all() and (week["Auto scaling running"] <= 8).all()
+    assert (week["Fixed running"] == 8).all()
+
+
+def test_demand_profile_busiest_hours_are_very_high():
+    week = scaling.demand_profile(scaling.DEFAULT_REQUIRED, scaling.DEFAULT_SHARE_PCT, 8, 2, 8)
+    very_high = week[week["Workload level"] == "Very high"]
+    assert very_high["Instances required"].eq(scaling.DEFAULT_REQUIRED["Very high"]).all()
+
+
+def test_breakeven_peak_share():
+    sweep = pd.DataFrame({"Very high share (%)": [0, 10, 20], "Fixed": [100, 100, 100],
+                          "Auto scaling": [60, 90, 110]})
+    assert scaling.breakeven_peak_share(sweep) == 20
+    assert scaling.breakeven_peak_share(sweep.iloc[:2]) is None
+
+
+def test_lifecycle_tier_columns_add_up():
+    df = storage.lifecycle_simulation(
+        monthly_ingest_gb=100, months=12, ia_after_days=30, archive_after_days=90,
+        archive_class="Glacier Flexible Retrieval", expire_after_days=None,
+        monthly_read_pct_of_archived=2.0, prices=PRICES,
+    )
+    tiers = df["Standard (GB)"] + df["Standard-IA (GB)"] + df["Archive (GB)"]
+    assert (abs(tiers - df["With policy (GB)"]) < 1e-9).all()

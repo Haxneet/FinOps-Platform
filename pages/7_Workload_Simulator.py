@@ -1,5 +1,7 @@
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
+from plotly.subplots import make_subplots
 
 from common.banners import data_source_notice
 from common.pricing_panel import (
@@ -9,21 +11,23 @@ from common.pricing_panel import (
     pricing_status,
     source_label,
 )
+from common.ui import COLORS, SEQUENCE, chart, insights, kpi_row, money, page_header, style
 from logic import workload
 
 st.set_page_config(page_title="Workload Simulator", layout="wide")
-st.title("Workload Simulator")
-st.caption("Module 6 | Owner: Harneet")
+page_header(
+    "Workload Simulator",
+    "Module 6",
+    "How does monthly traffic drive the infrastructure you need, and what it costs?",
+)
 data_source_notice("simulated")
 
 PRICE_PREFIXES = ("ec2:", "rds:", "alb:", "transfer:")
 book = price_book_with_refresh()
 pricing_status(book, PRICE_PREFIXES)
 
-st.write(
-    "Change the monthly request volume and see how many EC2 instances the "
-    "application needs and what that does to monthly cloud cost."
-)
+COMPONENTS = ["EC2 cost", "Load balancer cost", "Database cost", "Data transfer cost"]
+COMPONENT_COLORS = dict(zip(COMPONENTS, SEQUENCE))
 
 # ---------------- Sidebar: infrastructure assumptions ----------------
 with st.sidebar:
@@ -52,71 +56,168 @@ cfg = workload.WorkloadConfig(
     rds_type=rds_type,
 )
 
-# ---------------- Workload editor ----------------
-st.subheader("1. Monthly workload")
-st.caption("Edit the request volumes to test your own scenarios.")
-base = pd.DataFrame(workload.DEFAULT_MONTHLY_REQUESTS, columns=["Period", "Monthly requests"])
-edited = st.data_editor(base, num_rows="fixed", use_container_width=True, key="wl_editor")
+# ---------------- Workload input ----------------
+with st.expander("Edit the monthly workload", expanded=False, icon=":material/edit:"):
+    st.caption("Change request volumes to test your own growth scenario.")
+    base = pd.DataFrame(workload.DEFAULT_MONTHLY_REQUESTS, columns=["Period", "Monthly requests"])
+    edited = st.data_editor(
+        base, num_rows="fixed", width="stretch", key="wl_editor",
+        column_config={"Monthly requests": st.column_config.NumberColumn(format="%d", min_value=0)},
+    )
 edited["Monthly requests"] = pd.to_numeric(edited["Monthly requests"], errors="coerce").fillna(0)
+result = workload.simulate(list(zip(edited["Period"], edited["Monthly requests"])), cfg, book)
+periods = list(result["Period"])
 
-rows = list(zip(edited["Period"], edited["Monthly requests"]))
-result = workload.simulate(rows, cfg, book)
+# ---------------- KPIs ----------------
+first, last = result.iloc[0], result.iloc[-1]
+total = result["Total monthly cost"].sum()
+growth = last["Monthly requests"] / first["Monthly requests"] if first["Monthly requests"] else 0
+cost_growth = last["Total monthly cost"] / first["Total monthly cost"] if first["Total monthly cost"] else 0
+unit_change = (
+    (last["Cost per 1M requests"] - first["Cost per 1M requests"]) / first["Cost per 1M requests"] * 100
+    if first["Cost per 1M requests"] else 0
+)
+kpi_row([
+    ("Total for the period", money(total), f"{len(result)} months", None, "off",
+     list(result["Total monthly cost"].cumsum())),
+    ("Final month cost", money(last["Total monthly cost"]),
+     f"{cost_growth:,.1f}x vs {first['Period']}", None, "inverse", list(result["Total monthly cost"])),
+    ("Peak EC2 instances", int(result["EC2 instances"].max()),
+     f"+{int(result['EC2 instances'].max() - result['EC2 instances'].min())} from the start", None, "off",
+     list(result["EC2 instances"])),
+    ("Cost per 1M requests", money(last["Cost per 1M requests"]),
+     f"{unit_change:,.0f}% vs {first['Period']}", "Lower is better", "inverse",
+     list(result["Cost per 1M requests"])),
+])
 
-# ---------------- Results ----------------
-st.subheader("2. Infrastructure and cost for each month")
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Lowest monthly cost", f"${result['Total monthly cost'].min():,.2f}")
-c2.metric("Highest monthly cost", f"${result['Total monthly cost'].max():,.2f}")
-c3.metric("Total for the period", f"${result['Total monthly cost'].sum():,.2f}")
-c4.metric("Peak instances", int(result["EC2 instances"].max()))
+# ---------------- Insights ----------------
+component_totals = result[COMPONENTS].sum()
+driver = component_totals.idxmax()
+driver_share = component_totals.max() / total * 100 if total else 0
+level_changes = [
+    f"{r['Period']} ({r['Workload level']})"
+    for i, r in result.iterrows()
+    if i == 0 or r["Workload level"] != result.iloc[i - 1]["Workload level"]
+]
+insights("Key findings", [
+    f"Traffic grows **{growth:,.1f}x** from {first['Period']} to {last['Period']}, "
+    f"but monthly cost grows only **{cost_growth:,.1f}x**.",
+    f"**{driver.replace(' cost', '')}** is the largest cost driver at **{driver_share:.0f}%** of spend.",
+    f"Cost per million requests falls from {money(first['Cost per 1M requests'])} to "
+    f"{money(last['Cost per 1M requests'])}, because fixed costs (database, minimum fleet, "
+    "load balancer) are spread over more traffic.",
+    "Workload level changes: " + " → ".join(level_changes) + ".",
+])
 
-st.dataframe(result, use_container_width=True, hide_index=True)
-
-left, right = st.columns(2)
-with left:
-    st.markdown("**Workload growth (monthly requests)**")
-    st.bar_chart(result.set_index("Period")["Monthly requests"])
-with right:
-    st.markdown("**Expenditure (USD per month)**")
-    st.line_chart(result.set_index("Period")["Total monthly cost"])
-
-st.markdown("**Cost breakdown by component**")
-st.bar_chart(
-    result.set_index("Period")[
-        ["EC2 cost", "Load balancer cost", "Database cost", "Data transfer cost"]
-    ]
+tab1, tab2, tab3, tab4 = st.tabs(
+    [":material/trending_up: Growth forecast", ":material/stacked_bar_chart: Cost breakdown",
+     ":material/compare_arrows: Scenario comparison", ":material/table: Data"]
 )
 
-first, last = result.iloc[0], result.iloc[-1]
-if first["Monthly requests"] > 0:
-    growth = last["Monthly requests"] / first["Monthly requests"]
-    cost_growth = last["Total monthly cost"] / first["Total monthly cost"]
-    st.info(
-        f"From {first['Period']} to {last['Period']} the workload grows {growth:,.1f}x "
-        f"while monthly cost grows {cost_growth:,.1f}x. Cost per million requests falls "
-        f"from ${first['Cost per 1M requests']:,.2f} to ${last['Cost per 1M requests']:,.2f}, "
-        "because fixed costs such as the database and minimum fleet are spread over more traffic."
+# ---------------- Tab 1: growth ----------------
+with tab1:
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    fig.add_bar(x=periods, y=result["Monthly requests"], name="Monthly requests",
+                marker_color=COLORS["primary"], opacity=0.55,
+                customdata=result["Workload level"],
+                hovertemplate="%{y:,.0f} requests (%{customdata})<extra></extra>")
+    fig.add_scatter(x=periods, y=result["Total monthly cost"], name="Total monthly cost",
+                    mode="lines+markers+text", line=dict(color=COLORS["secondary"], width=3),
+                    text=[money(v, 0) for v in result["Total monthly cost"]], textposition="top center",
+                    secondary_y=True, hovertemplate="$%{y:,.2f}<extra></extra>")
+    fig.update_yaxes(title_text="Requests per month", secondary_y=False)
+    fig.update_yaxes(title_text="USD per month", secondary_y=True,
+                     range=[0, result["Total monthly cost"].max() * 1.18],
+                     tickprefix="$", tickformat=",.0f", showgrid=False)
+    fig.update_yaxes(secondary_y=False, range=[0, result["Monthly requests"].max() * 1.18])
+    fig.update_layout(title="Traffic vs monthly cost")
+    chart(style(fig, height=420))
+
+    left, right = st.columns(2)
+    with left:
+        fig = go.Figure(go.Scatter(
+            x=periods, y=result["EC2 instances"], mode="lines+markers", line_shape="hv",
+            line=dict(color=COLORS["teal"], width=3), fill="tozeroy", name="EC2 instances",
+        ))
+        fig.update_layout(title=f"EC2 instances needed ({instance_type})")
+        chart(style(fig, height=320, y_title="Instances", legend=False))
+    with right:
+        fig = go.Figure(go.Scatter(
+            x=periods, y=result["Cost per 1M requests"], mode="lines+markers",
+            line=dict(color=COLORS["good"], width=3), name="Cost per 1M requests",
+        ))
+        fig.update_layout(title="Unit cost: USD per million requests")
+        chart(style(fig, height=320, y_title="USD", legend=False))
+
+# ---------------- Tab 2: breakdown ----------------
+with tab2:
+    left, right = st.columns([3, 2])
+    with left:
+        fig = go.Figure()
+        for comp in COMPONENTS:
+            fig.add_bar(x=periods, y=result[comp], name=comp.replace(" cost", ""),
+                        marker_color=COMPONENT_COLORS[comp],
+                        hovertemplate="$%{y:,.2f}<extra>" + comp + "</extra>")
+        fig.update_layout(barmode="stack", title="Monthly cost by component")
+        chart(style(fig, height=400, y_title="USD per month"))
+    with right:
+        fig = go.Figure(go.Pie(
+            labels=[c.replace(" cost", "") for c in COMPONENTS], values=component_totals.values,
+            hole=0.55, marker=dict(colors=SEQUENCE[: len(COMPONENTS)]), sort=False,
+            textinfo="percent+label",
+        ))
+        fig.update_layout(title="Share of total spend", annotations=[dict(
+            text=money(total, 0), x=0.5, y=0.5, showarrow=False, font_size=18)])
+        chart(style(fig, height=400, legend=False))
+
+    share = result[COMPONENTS].div(result["Total monthly cost"], axis=0) * 100
+    fig = go.Figure()
+    for comp in COMPONENTS:
+        fig.add_scatter(x=periods, y=share[comp], name=comp.replace(" cost", ""), stackgroup="one",
+                        line=dict(color=COMPONENT_COLORS[comp]), hovertemplate="%{y:.1f}%")
+    fig.update_layout(title="How the cost mix shifts as traffic grows")
+    chart(style(fig, height=320, y_title="% of monthly cost"))
+
+# ---------------- Tab 3: scenarios ----------------
+with tab3:
+    st.caption("Compare representative low, medium and high monthly volumes. Edit them below.")
+    scen_base = pd.DataFrame(workload.DEFAULT_SCENARIOS, columns=["Scenario", "Monthly requests"])
+    scen_edit = st.data_editor(
+        scen_base, num_rows="fixed", width="stretch", key="scen_editor",
+        column_config={"Monthly requests": st.column_config.NumberColumn(format="%d", min_value=0)},
+    )
+    scen_edit["Monthly requests"] = pd.to_numeric(scen_edit["Monthly requests"], errors="coerce").fillna(0)
+    scen = workload.simulate(list(zip(scen_edit["Scenario"], scen_edit["Monthly requests"])), cfg, book)
+
+    cols = st.columns(len(scen))
+    for col, (_, r) in zip(cols, scen.iterrows()):
+        col.metric(f"{r['Period']} ({r['Monthly requests'] / 1e6:,.0f}M req)",
+                   money(r["Total monthly cost"]),
+                   f"{int(r['EC2 instances'])} instances", delta_color="off", border=True)
+
+    fig = go.Figure()
+    for comp in COMPONENTS:
+        fig.add_bar(x=scen["Period"], y=scen[comp], name=comp.replace(" cost", ""),
+                    marker_color=COMPONENT_COLORS[comp])
+    fig.update_layout(barmode="stack", title="Monthly cost by scenario")
+    chart(style(fig, height=380, y_title="USD per month"))
+
+# ---------------- Tab 4: data ----------------
+money_cols = {c: st.column_config.NumberColumn(format="$%.2f") for c in COMPONENTS + ["Total monthly cost", "Cost per 1M requests"]}
+with tab4:
+    st.dataframe(
+        result, width="stretch", hide_index=True,
+        column_config={"Monthly requests": st.column_config.NumberColumn(format="%d"), **money_cols},
+    )
+    st.download_button(
+        "Download workload results (CSV)",
+        result.to_csv(index=False).encode("utf-8"),
+        file_name="workload_simulation.csv",
+        mime="text/csv",
+        icon=":material/download:",
     )
 
-# ---------------- Low / medium / high comparison ----------------
-st.subheader("3. Compare low, medium and high workloads")
-scen_base = pd.DataFrame(workload.DEFAULT_SCENARIOS, columns=["Scenario", "Monthly requests"])
-scen_edit = st.data_editor(scen_base, num_rows="fixed", use_container_width=True, key="scen_editor")
-scen_edit["Monthly requests"] = pd.to_numeric(scen_edit["Monthly requests"], errors="coerce").fillna(0)
-scen_result = workload.simulate(
-    list(zip(scen_edit["Scenario"], scen_edit["Monthly requests"])), cfg, book
-)
-st.dataframe(scen_result, use_container_width=True, hide_index=True)
-st.bar_chart(scen_result.set_index("Period")["Total monthly cost"])
-
-# ---------------- Export and assumptions ----------------
-st.download_button(
-    "Download workload results (CSV)",
-    result.to_csv(index=False).encode("utf-8"),
-    file_name="workload_simulation.csv",
-    mime="text/csv",
-)
-
+# ---------------- Pricing and assumptions ----------------
 pricing_sources(book, PRICE_PREFIXES)
 
 with st.expander("Assumptions and exclusions"):
