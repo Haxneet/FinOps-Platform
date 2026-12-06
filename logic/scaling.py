@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import pandas as pd
 
-from common.pricing import ALB_HOURLY, ALB_LCU_HOURLY, EC2_HOURLY, HOURS_PER_MONTH
+from common.data import HOURS_PER_MONTH
+from common.floci_pricing import PriceBook
 
 # From the assignment: instances needed at each workload level
 DEFAULT_REQUIRED = {"Low": 2, "Medium": 3, "High": 5, "Very high": 8}
@@ -14,8 +15,8 @@ DEFAULT_SHARE_PCT = {"Low": 40.0, "Medium": 35.0, "High": 20.0, "Very high": 5.0
 LEVELS = list(DEFAULT_REQUIRED.keys())
 
 
-def alb_monthly(avg_lcu: float) -> float:
-    return (ALB_HOURLY + avg_lcu * ALB_LCU_HOURLY) * HOURS_PER_MONTH
+def alb_monthly(avg_lcu: float, prices: PriceBook) -> float:
+    return (prices.alb_hourly + avg_lcu * prices.alb_lcu_hourly) * HOURS_PER_MONTH
 
 
 def level_table(
@@ -26,9 +27,11 @@ def level_table(
     required: dict[str, int],
     share_pct: dict[str, float],
     scale_overhead_pct: float,
+    *,
+    prices: PriceBook,
 ) -> pd.DataFrame:
     """Per workload level: what each approach runs and costs for the month."""
-    price = EC2_HOURLY[instance_type]
+    price = prices.ec2_hourly[instance_type]
     rows = []
     for level in LEVELS:
         hours = HOURS_PER_MONTH * share_pct[level] / 100
@@ -61,12 +64,14 @@ def compare(
     share_pct: dict[str, float],
     scale_overhead_pct: float,
     avg_lcu: float,
+    *,
+    prices: PriceBook,
 ) -> dict:
     table = level_table(
         instance_type, fixed_count, min_instances, max_instances,
-        required, share_pct, scale_overhead_pct,
+        required, share_pct, scale_overhead_pct, prices=prices,
     )
-    alb = alb_monthly(avg_lcu)
+    alb = alb_monthly(avg_lcu, prices)
     fixed_total = table["Fixed EC2 cost"].sum() + alb
     auto_total = table["Auto scaling EC2 cost"].sum() + alb
     savings = fixed_total - auto_total
@@ -106,12 +111,14 @@ def strategy_table(
     share_pct: dict[str, float],
     scale_overhead_pct: float,
     avg_lcu: float,
+    *,
+    prices: PriceBook,
 ) -> pd.DataFrame:
     rows = []
     for name, count in fixed_strategies(required, share_pct).items():
         r = compare(
             instance_type, count, min_instances, max_instances,
-            required, share_pct, scale_overhead_pct, avg_lcu,
+            required, share_pct, scale_overhead_pct, avg_lcu, prices=prices,
         )
         rows.append(
             {
@@ -136,6 +143,8 @@ def peak_share_sweep(
     scale_overhead_pct: float,
     avg_lcu: float,
     peak_shares: list[float],
+    *,
+    prices: PriceBook,
 ) -> pd.DataFrame:
     """How the comparison changes as more of the month is spent at Very high."""
     others = [l for l in LEVELS if l != "Very high"]
@@ -146,7 +155,7 @@ def peak_share_sweep(
         shares["Very high"] = ps
         r = compare(
             instance_type, fixed_count, min_instances, max_instances,
-            required, shares, scale_overhead_pct, avg_lcu,
+            required, shares, scale_overhead_pct, avg_lcu, prices=prices,
         )
         rows.append(
             {

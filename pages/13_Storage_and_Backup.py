@@ -2,12 +2,12 @@ import pandas as pd
 import streamlit as st
 
 from common.banners import data_source_notice
-from common.pricing import (
-    BACKUP_COLD_PER_GB,
-    BACKUP_WARM_PER_GB,
-    PRICING_SOURCE,
-    REGION,
-    S3_CLASSES,
+from common.floci_pricing import FLOCI_SOURCE, DOCUMENTED_SOURCE
+from common.pricing_panel import (
+    price_book_with_refresh,
+    pricing_sources,
+    pricing_status,
+    source_label,
 )
 from logic import storage
 
@@ -15,6 +15,11 @@ st.set_page_config(page_title="Storage and Backup", layout="wide")
 st.title("Storage and Backup")
 st.caption("Module 13 | Owner: Harneet")
 data_source_notice("simulated")
+
+PRICE_PREFIXES = ("s3:", "backup:")
+book = price_book_with_refresh()
+pricing_status(book, PRICE_PREFIXES)
+S3_CLASSES = book.s3_classes
 
 tab1, tab2, tab3, tab4 = st.tabs(
     ["1. Storage analysis", "2. Storage class scenario", "3. Lifecycle policy", "4. Backup retention"]
@@ -41,7 +46,7 @@ with tab1:
         },
     )
     data["Size (GB)"] = pd.to_numeric(data["Size (GB)"], errors="coerce").fillna(0)
-    analysis = storage.analyze(data)
+    analysis = storage.analyze(data, book)
 
     c1, c2, c3 = st.columns(3)
     c1.metric("Total storage", f"{analysis['Size (GB)'].sum():,.0f} GB")
@@ -64,6 +69,8 @@ with tab1:
                 "Storage (USD/GB-month)": p["storage"],
                 "Retrieval (USD/GB)": p["retrieval"],
                 "Retrieval time": p["retrieval_time"],
+                "Storage price source": book.lines[f"s3:storage:{name}"].source,
+                "Retrieval price source": book.lines[f"s3:retrieval:{name}"].source,
             }
             for name, p in S3_CLASSES.items()
         ]
@@ -133,6 +140,7 @@ with tab3:
         life = storage.lifecycle_simulation(
             float(ingest), int(months), int(ia_days), int(archive_days),
             archive_class, int(expire_days) if expire_days else None, float(read_pct),
+            prices=book,
         )
         last = life.iloc[-1]
         c1, c2, c3 = st.columns(3)
@@ -175,6 +183,7 @@ with tab4:
     ret = storage.backup_retention(
         float(backup_gb), float(change_pct), options, int(current_ret),
         int(cold_days) if cold_days else None,
+        prices=book,
     )
     st.dataframe(ret, use_container_width=True, hide_index=True)
 
@@ -195,12 +204,15 @@ with tab4:
     )
 
 # ======================= Assumptions =======================
+pricing_sources(book, PRICE_PREFIXES)
+
+s3_from_floci = [n for n in S3_CLASSES if book.from_floci(f"s3:storage:{n}")]
 with st.expander("Assumptions and exclusions"):
     st.markdown(
         f"""
-- **Pricing source:** {PRICING_SOURCE}
-- **Region:** {REGION}
-- **Pricing model:** S3 On-Demand storage and retrieval prices; AWS Backup warm storage ${BACKUP_WARM_PER_GB}/GB-month and cold storage ${BACKUP_COLD_PER_GB}/GB-month.
+- **Pricing source:** S3 storage prices from {FLOCI_SOURCE} for {', '.join(s3_from_floci) or 'no classes'}; other S3 classes, retrieval fees and AWS Backup use {DOCUMENTED_SOURCE.lower()}s where Floci has no matching product (see 'Pricing sources').
+- **Region:** {book.region}
+- **Pricing model:** S3 On-Demand storage and retrieval prices; AWS Backup warm storage ${book.backup_warm_per_gb}/GB-month and cold storage ${book.backup_cold_per_gb}/GB-month ({source_label(book, 'backup:warm', 'backup:cold')}).
 - **Billing period:** one month.
 - **Usage:** the dataset is the assignment example and is simulated, not read from S3. The share of data read back each month is assumed: Frequent 100%, Periodic 20%, Infrequent 5%, Rare 1%.
 - **Allowed classes:** Frequent data stays in Standard; Periodic can use Standard-IA; Infrequent can also use Glacier Instant Retrieval; Rare data can use all classes.

@@ -2,13 +2,23 @@ import pandas as pd
 import streamlit as st
 
 from common.banners import data_source_notice
-from common.pricing import EC2_HOURLY, PRICING_SOURCE, REGION, RDS_HOURLY
+from common.pricing_panel import (
+    ec2_type_select,
+    price_book_with_refresh,
+    pricing_sources,
+    pricing_status,
+    source_label,
+)
 from logic import workload
 
 st.set_page_config(page_title="Workload Simulator", layout="wide")
 st.title("Workload Simulator")
 st.caption("Module 6 | Owner: Harneet")
 data_source_notice("simulated")
+
+PRICE_PREFIXES = ("ec2:", "rds:", "alb:", "transfer:")
+book = price_book_with_refresh()
+pricing_status(book, PRICE_PREFIXES)
 
 st.write(
     "Change the monthly request volume and see how many EC2 instances the "
@@ -18,13 +28,19 @@ st.write(
 # ---------------- Sidebar: infrastructure assumptions ----------------
 with st.sidebar:
     st.header("Infrastructure assumptions")
-    instance_type = st.selectbox("EC2 instance type", list(EC2_HOURLY), index=1)
+    instance_type = ec2_type_select(book)
     rps = st.number_input("Requests per second one instance can serve", 1.0, 500.0, 8.0, 1.0)
     peak = st.number_input("Peak traffic vs monthly average (x)", 1.0, 20.0, 5.0, 0.5)
     min_inst = st.number_input("Minimum instances (availability)", 1, 10, 2, 1)
     kb = st.number_input("Average response size (KB)", 1.0, 5000.0, 150.0, 10.0)
     include_rds = st.checkbox("Include database (RDS)", value=True)
-    rds_type = st.selectbox("RDS instance type", list(RDS_HOURLY), index=0)
+    rds_type = st.selectbox(
+        "RDS instance type",
+        list(book.rds_hourly),
+        index=0,
+        format_func=lambda t: f"{t} (${book.rds_hourly[t]:.4f}/h, "
+        + ("Floci" if book.from_floci(f'rds:{t}') else "documented") + ")",
+    )
 
 cfg = workload.WorkloadConfig(
     instance_type=instance_type,
@@ -44,7 +60,7 @@ edited = st.data_editor(base, num_rows="fixed", use_container_width=True, key="w
 edited["Monthly requests"] = pd.to_numeric(edited["Monthly requests"], errors="coerce").fillna(0)
 
 rows = list(zip(edited["Period"], edited["Monthly requests"]))
-result = workload.simulate(rows, cfg)
+result = workload.simulate(rows, cfg, book)
 
 # ---------------- Results ----------------
 st.subheader("2. Infrastructure and cost for each month")
@@ -87,7 +103,9 @@ st.subheader("3. Compare low, medium and high workloads")
 scen_base = pd.DataFrame(workload.DEFAULT_SCENARIOS, columns=["Scenario", "Monthly requests"])
 scen_edit = st.data_editor(scen_base, num_rows="fixed", use_container_width=True, key="scen_editor")
 scen_edit["Monthly requests"] = pd.to_numeric(scen_edit["Monthly requests"], errors="coerce").fillna(0)
-scen_result = workload.simulate(list(zip(scen_edit["Scenario"], scen_edit["Monthly requests"])), cfg)
+scen_result = workload.simulate(
+    list(zip(scen_edit["Scenario"], scen_edit["Monthly requests"])), cfg, book
+)
 st.dataframe(scen_result, use_container_width=True, hide_index=True)
 st.bar_chart(scen_result.set_index("Period")["Total monthly cost"])
 
@@ -99,18 +117,23 @@ st.download_button(
     mime="text/csv",
 )
 
+pricing_sources(book, PRICE_PREFIXES)
+
 with st.expander("Assumptions and exclusions"):
     st.markdown(
         f"""
-- **Pricing source:** {PRICING_SOURCE}
-- **Region:** {REGION}
+- **Pricing source:** EC2 {instance_type} at ${book.ec2_hourly[instance_type]}/hour from {source_label(book, f'ec2:{instance_type}')};
+  RDS {rds_type} at ${book.rds_hourly[rds_type]}/hour from {source_label(book, f'rds:{rds_type}')};
+  load balancer from {source_label(book, 'alb:hour', 'alb:lcu')};
+  data transfer from {source_label(book, 'transfer:out')}.
+- **Region:** {book.region}
 - **Pricing model:** On-Demand, running 730 hours per month.
 - **Resource configuration:** {instance_type} application servers behind an Application Load Balancer; {rds_type if include_rds else 'no database'}.
 - **Billing period:** one calendar month per row.
 - **Sizing rule:** instances = peak requests per second divided by capacity per instance, rounded up, never below the minimum. The fleet is sized for the monthly peak and runs all month, so this is a conservative estimate.
 - **Peak requests per second** = monthly requests / 2,628,000 seconds x peak factor.
-- **Load balancer:** hourly charge plus LCUs estimated from data processed and request rate (simplified).
-- **Data transfer:** response size x requests x $0.09 per GB, free tier ignored.
+- **Load balancer:** ${book.alb_hourly}/hour plus ${book.alb_lcu_hourly} per LCU-hour, with LCUs estimated from data processed and request rate (simplified).
+- **Data transfer:** response size x requests x ${book.transfer_out_per_gb} per GB, free tier ignored.
 - **Excluded:** taxes, discounts, storage, backups, CloudWatch, NAT gateways, cross-AZ traffic, and request-based charges for other services.
 - All figures are simulated estimates, not actual AWS spend.
 """

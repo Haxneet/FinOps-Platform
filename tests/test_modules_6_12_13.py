@@ -1,6 +1,10 @@
 import pandas as pd
 
+from common.floci_pricing import documented_price_book
 from logic import scaling, storage, workload
+
+# Fixed prices so these tests do not depend on Floci being up.
+PRICES = documented_price_book()
 
 
 # ---- Module 6 ----
@@ -27,7 +31,7 @@ def test_instances_grow_with_requests_and_respect_minimum():
 
 def test_cost_increases_with_workload():
     cfg = workload.WorkloadConfig()
-    df = workload.simulate(workload.DEFAULT_MONTHLY_REQUESTS, cfg)
+    df = workload.simulate(workload.DEFAULT_MONTHLY_REQUESTS, cfg, PRICES)
     assert df["Total monthly cost"].is_monotonic_increasing
     row = df.iloc[0]
     parts = row["EC2 cost"] + row["Load balancer cost"] + row["Database cost"] + row["Data transfer cost"]
@@ -36,7 +40,7 @@ def test_cost_increases_with_workload():
 
 def test_ec2_cost_for_minimum_fleet():
     cfg = workload.WorkloadConfig(include_rds=False)
-    c = workload.monthly_cost(1_000_000, cfg)
+    c = workload.monthly_cost(1_000_000, cfg, PRICES)
     assert c["instances"] == 2
     assert round(c["ec2"], 2) == round(2 * 0.0416 * 730, 2)
     assert c["rds"] == 0
@@ -46,7 +50,7 @@ def test_ec2_cost_for_minimum_fleet():
 def _compare(fixed=8, min_i=2, max_i=8, overhead=10.0):
     return scaling.compare(
         "t3.medium", fixed, min_i, max_i,
-        scaling.DEFAULT_REQUIRED, scaling.DEFAULT_SHARE_PCT, overhead, 5.0,
+        scaling.DEFAULT_REQUIRED, scaling.DEFAULT_SHARE_PCT, overhead, 5.0, prices=PRICES,
     )
 
 
@@ -82,7 +86,7 @@ def test_max_instances_cap_is_flagged():
 def test_peak_share_sweep_shape():
     df = scaling.peak_share_sweep(
         "t3.medium", 8, 2, 8, scaling.DEFAULT_REQUIRED, scaling.DEFAULT_SHARE_PCT,
-        10.0, 5.0, [0, 10, 20],
+        10.0, 5.0, [0, 10, 20], prices=PRICES,
     )
     assert len(df) == 3
     assert df["Auto scaling"].is_monotonic_increasing
@@ -97,20 +101,20 @@ def _dataset():
 
 
 def test_frequent_data_stays_in_standard():
-    out = storage.analyze(_dataset()).set_index("Category")
+    out = storage.analyze(_dataset(), PRICES).set_index("Category")
     assert out.loc["Application files", "Recommended class"] == "Standard"
     assert out.loc["Application files", "Monthly savings"] == 0
 
 
 def test_rare_data_moves_to_cheaper_class_and_saves_money():
-    out = storage.analyze(_dataset()).set_index("Category")
+    out = storage.analyze(_dataset(), PRICES).set_index("Category")
     assert out.loc["Old logs", "Recommended class"] != "Standard"
     assert out.loc["Old logs", "Monthly savings"] > 0
     assert (out["Monthly savings"] >= 0).all()
 
 
 def test_standard_cost_hand_calculation():
-    out = storage.analyze(_dataset()).set_index("Category")
+    out = storage.analyze(_dataset(), PRICES).set_index("Category")
     assert out.loc["Application files", "Current monthly cost"] == round(200 * 0.023, 2)
 
 
@@ -118,7 +122,7 @@ def test_lifecycle_policy_saves_money_over_time():
     df = storage.lifecycle_simulation(
         monthly_ingest_gb=100, months=12, ia_after_days=30, archive_after_days=90,
         archive_class="Glacier Flexible Retrieval", expire_after_days=None,
-        monthly_read_pct_of_archived=2.0,
+        monthly_read_pct_of_archived=2.0, prices=PRICES,
     )
     assert df.iloc[0]["Monthly savings"] == 0
     assert df.iloc[-1]["Monthly savings"] > 0
@@ -129,13 +133,13 @@ def test_lifecycle_expiry_limits_stored_data():
     df = storage.lifecycle_simulation(
         monthly_ingest_gb=100, months=12, ia_after_days=30, archive_after_days=90,
         archive_class="Glacier Flexible Retrieval", expire_after_days=180,
-        monthly_read_pct_of_archived=2.0,
+        monthly_read_pct_of_archived=2.0, prices=PRICES,
     )
     assert df.iloc[-1]["With policy (GB)"] < df.iloc[-1]["No policy (GB)"]
 
 
 def test_longer_backup_retention_costs_more():
-    df = storage.backup_retention(400, 3.0, [7, 30, 90], 90, None)
+    df = storage.backup_retention(400, 3.0, [7, 30, 90], 90, None, prices=PRICES)
     assert df["Monthly cost"].is_monotonic_increasing
     row90 = df[df["Retention (days)"] == 90].iloc[0]
     assert row90["Savings vs current"] == 0
@@ -143,6 +147,6 @@ def test_longer_backup_retention_costs_more():
 
 
 def test_cold_tiering_reduces_backup_cost():
-    warm_only = storage.backup_retention(400, 3.0, [90], 90, None).iloc[0]["Monthly cost"]
-    tiered = storage.backup_retention(400, 3.0, [90], 90, 30).iloc[0]["Monthly cost"]
+    warm_only = storage.backup_retention(400, 3.0, [90], 90, None, prices=PRICES).iloc[0]["Monthly cost"]
+    tiered = storage.backup_retention(400, 3.0, [90], 90, 30, prices=PRICES).iloc[0]["Monthly cost"]
     assert tiered < warm_only

@@ -2,13 +2,23 @@ import pandas as pd
 import streamlit as st
 
 from common.banners import data_source_notice
-from common.pricing import ALB_HOURLY, EC2_HOURLY, PRICING_SOURCE, REGION
+from common.pricing_panel import (
+    ec2_type_select,
+    price_book_with_refresh,
+    pricing_sources,
+    pricing_status,
+    source_label,
+)
 from logic import scaling
 
 st.set_page_config(page_title="Scaling Analysis", layout="wide")
 st.title("Scaling Analysis")
 st.caption("Module 12 | Owner: Harneet")
 data_source_notice("simulated")
+
+PRICE_PREFIXES = ("ec2:", "alb:")
+book = price_book_with_refresh()
+pricing_status(book, PRICE_PREFIXES)
 
 st.write(
     "Is it cheaper to run a fixed number of EC2 instances all month, or to let "
@@ -18,7 +28,7 @@ st.write(
 # ---------------- Sidebar inputs ----------------
 with st.sidebar:
     st.header("Infrastructure")
-    instance_type = st.selectbox("EC2 instance type", list(EC2_HOURLY), index=1)
+    instance_type = ec2_type_select(book)
     fixed_count = st.number_input("Fixed fleet size (instances)", 1, 50, 8, 1)
     min_inst = st.number_input("Auto Scaling minimum", 1, 50, 2, 1)
     max_inst = st.number_input("Auto Scaling maximum", 1, 100, 8, 1)
@@ -55,7 +65,7 @@ if abs(total_share - 100) > 0.01:
 # ---------------- Main comparison ----------------
 res = scaling.compare(
     instance_type, int(fixed_count), int(min_inst), int(max_inst),
-    required, share, float(overhead), float(lcu),
+    required, share, float(overhead), float(lcu), prices=book,
 )
 
 st.subheader("2. Fixed infrastructure vs Auto Scaling")
@@ -92,13 +102,15 @@ with right:
 
 st.markdown(
     f"Load balancer cost is the same for both approaches: **${res['alb_monthly']:,.2f}** per month "
-    f"(${ALB_HOURLY}/hour plus {lcu} average LCUs)."
+    f"(${book.alb_hourly}/hour plus {lcu} average LCUs at ${book.alb_lcu_hourly}/LCU-hour; "
+    f"{source_label(book, 'alb:hour', 'alb:lcu')})."
 )
 
 # ---------------- Fixed sizing strategies ----------------
 st.subheader("3. Other ways to size a fixed fleet")
 strategies = scaling.strategy_table(
-    instance_type, int(min_inst), int(max_inst), required, share, float(overhead), float(lcu)
+    instance_type, int(min_inst), int(max_inst), required, share, float(overhead), float(lcu),
+    prices=book,
 )
 st.dataframe(strategies, use_container_width=True, hide_index=True)
 st.caption(
@@ -111,7 +123,7 @@ st.subheader("4. What if promotions make Very high demand more common?")
 shares_to_test = [0, 2.5, 5, 10, 15, 20, 30]
 sweep = scaling.peak_share_sweep(
     instance_type, int(fixed_count), int(min_inst), int(max_inst),
-    required, share, float(overhead), float(lcu), shares_to_test,
+    required, share, float(overhead), float(lcu), shares_to_test, prices=book,
 )
 st.line_chart(sweep.set_index("Very high share (%)"))
 st.dataframe(sweep, use_container_width=True, hide_index=True)
@@ -124,12 +136,14 @@ st.download_button(
     mime="text/csv",
 )
 
+pricing_sources(book, PRICE_PREFIXES)
+
 with st.expander("Assumptions and exclusions"):
     st.markdown(
         f"""
-- **Pricing source:** {PRICING_SOURCE}
-- **Region:** {REGION}
-- **Pricing model:** On-Demand for both approaches ({instance_type} at ${EC2_HOURLY[instance_type]}/hour).
+- **Pricing source:** EC2 from {source_label(book, f'ec2:{instance_type}')}; load balancer from {source_label(book, 'alb:hour', 'alb:lcu')}.
+- **Region:** {book.region}
+- **Pricing model:** On-Demand for both approaches ({instance_type} at ${book.ec2_hourly[instance_type]}/hour).
 - **Billing period:** one month of 730 hours.
 - **Fixed infrastructure:** {int(fixed_count)} instances running all month.
 - **Auto Scaling:** instances follow demand between {int(min_inst)} and {int(max_inst)}; a {overhead}% overhead is added for warm-up and cooldown.
