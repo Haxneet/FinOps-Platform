@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from common.pricing import BACKUP_COLD_PER_GB, BACKUP_WARM_PER_GB, S3_CLASSES
+from common.floci_pricing import PriceBook
 
 # Assignment dataset
 DEFAULT_DATASET = [
@@ -37,21 +37,22 @@ ALLOWED_CLASSES = {
 }
 
 
-def class_cost(gb: float, storage_class: str, retrieved_fraction: float) -> float:
-    p = S3_CLASSES[storage_class]
+def class_cost(gb: float, storage_class: str, retrieved_fraction: float, prices: PriceBook) -> float:
+    p = prices.s3_classes[storage_class]
     return gb * p["storage"] + gb * retrieved_fraction * p["retrieval"]
 
 
-def analyze(df: pd.DataFrame) -> pd.DataFrame:
+def analyze(df: pd.DataFrame, prices: PriceBook) -> pd.DataFrame:
     """df columns: Category, Size (GB), Access pattern, Current class."""
+    s3 = prices.s3_classes
     rows = []
     for _, r in df.iterrows():
         gb = float(r["Size (GB)"])
         pattern = r["Access pattern"]
         frac = RETRIEVED_FRACTION[pattern]
-        current = class_cost(gb, r["Current class"], frac)
+        current = class_cost(gb, r["Current class"], frac, prices)
         best_class, best_cost = min(
-            ((c, class_cost(gb, c, frac)) for c in ALLOWED_CLASSES[pattern]),
+            ((c, class_cost(gb, c, frac, prices)) for c in ALLOWED_CLASSES[pattern]),
             key=lambda x: x[1],
         )
         rows.append(
@@ -64,7 +65,7 @@ def analyze(df: pd.DataFrame) -> pd.DataFrame:
                 "Recommended class": best_class,
                 "Recommended monthly cost": round(best_cost, 2),
                 "Monthly savings": round(current - best_cost, 2),
-                "Retrieval time": S3_CLASSES[best_class]["retrieval_time"],
+                "Retrieval time": s3[best_class]["retrieval_time"],
             }
         )
     return pd.DataFrame(rows)
@@ -78,6 +79,8 @@ def lifecycle_simulation(
     archive_class: str,
     expire_after_days: int | None,
     monthly_read_pct_of_archived: float,
+    *,
+    prices: PriceBook,
 ) -> pd.DataFrame:
     """Compare keeping everything in Standard with a lifecycle policy.
 
@@ -85,9 +88,10 @@ def lifecycle_simulation(
     treated as N * 30 days old. Transition request fees and minimum storage
     duration charges are not modelled.
     """
-    std = S3_CLASSES["Standard"]
-    ia = S3_CLASSES["Standard-IA"]
-    arc = S3_CLASSES[archive_class]
+    s3 = prices.s3_classes
+    std = s3["Standard"]
+    ia = s3["Standard-IA"]
+    arc = s3[archive_class]
     read_frac = monthly_read_pct_of_archived / 100
 
     rows = []
@@ -117,6 +121,9 @@ def lifecycle_simulation(
                 "Month": t,
                 "No policy (GB)": no_policy_gb,
                 "With policy (GB)": gb_std + gb_ia + gb_arc,
+                "Standard (GB)": gb_std,
+                "Standard-IA (GB)": gb_ia,
+                "Archive (GB)": gb_arc,
                 "No policy cost": round(no_policy_cost, 2),
                 "With policy cost": round(policy_cost, 2),
                 "Monthly savings": round(no_policy_cost - policy_cost, 2),
@@ -131,6 +138,8 @@ def backup_retention(
     retention_days_options: list[int],
     current_retention_days: int,
     cold_after_days: int | None,
+    *,
+    prices: PriceBook,
 ) -> pd.DataFrame:
     """Cost of keeping backups for different retention periods.
 
@@ -147,7 +156,7 @@ def backup_retention(
         else:
             warm = base_gb + change_gb * min(days, cold_after_days)
             cold = change_gb * max(0, days - cold_after_days)
-        return warm, cold, warm * BACKUP_WARM_PER_GB + cold * BACKUP_COLD_PER_GB
+        return warm, cold, warm * prices.backup_warm_per_gb + cold * prices.backup_cold_per_gb
 
     current_cost = cost(current_retention_days)[2]
     rows = []

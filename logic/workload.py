@@ -6,14 +6,8 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from common.pricing import (
-    ALB_HOURLY,
-    ALB_LCU_HOURLY,
-    DATA_TRANSFER_OUT_PER_GB,
-    EC2_HOURLY,
-    HOURS_PER_MONTH,
-    RDS_HOURLY,
-)
+from common.data import HOURS_PER_MONTH
+from common.floci_pricing import PriceBook
 
 SECONDS_PER_MONTH = HOURS_PER_MONTH * 3600
 
@@ -67,17 +61,18 @@ def required_instances(monthly_requests: float, cfg: WorkloadConfig) -> int:
     return max(cfg.min_instances, math.ceil(peak_rps / cfg.rps_per_instance))
 
 
-def monthly_cost(monthly_requests: float, cfg: WorkloadConfig) -> dict:
+def monthly_cost(monthly_requests: float, cfg: WorkloadConfig, prices: PriceBook) -> dict:
+    """Monthly cost of the fleet needed for this workload, using `prices`."""
     instances = required_instances(monthly_requests, cfg)
-    ec2 = instances * EC2_HOURLY[cfg.instance_type] * HOURS_PER_MONTH
+    ec2 = instances * prices.ec2_hourly[cfg.instance_type] * HOURS_PER_MONTH
 
     gb_out = monthly_requests * cfg.avg_response_kb / 1_000_000
     avg_rps = monthly_requests / SECONDS_PER_MONTH
     lcu = max(1.0, gb_out / HOURS_PER_MONTH, avg_rps / 25)
-    alb = (ALB_HOURLY + lcu * ALB_LCU_HOURLY) * HOURS_PER_MONTH
+    alb = (prices.alb_hourly + lcu * prices.alb_lcu_hourly) * HOURS_PER_MONTH
 
-    rds = RDS_HOURLY[cfg.rds_type] * HOURS_PER_MONTH if cfg.include_rds else 0.0
-    transfer = gb_out * DATA_TRANSFER_OUT_PER_GB
+    rds = prices.rds_hourly[cfg.rds_type] * HOURS_PER_MONTH if cfg.include_rds else 0.0
+    transfer = gb_out * prices.transfer_out_per_gb
 
     total = ec2 + alb + rds + transfer
     return {
@@ -90,11 +85,11 @@ def monthly_cost(monthly_requests: float, cfg: WorkloadConfig) -> dict:
     }
 
 
-def simulate(rows: list[tuple[str, float]], cfg: WorkloadConfig) -> pd.DataFrame:
+def simulate(rows: list[tuple[str, float]], cfg: WorkloadConfig, prices: PriceBook) -> pd.DataFrame:
     """rows is a list of (label, monthly_requests)."""
     out = []
     for label, requests in rows:
-        c = monthly_cost(requests, cfg)
+        c = monthly_cost(requests, cfg, prices)
         out.append(
             {
                 "Period": label,
