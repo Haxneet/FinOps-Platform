@@ -24,6 +24,18 @@ The Cloud Service Pricing Explorer retrieves cloud service pricing through the F
 
 -Handle unavailable pricing and API connection errors.
 
+## Dashboard Interface
+
+The Pricing Explorer provides a wide-layout interactive dashboard with:
+
+- Sidebar controls for service selection, region and resource configuration.
+- KPI cards displaying available services, catalog records, priced regions and matching records.
+- Interactive Plotly charts comparing unit prices and estimated monthly costs.
+- Dedicated tabs for pricing overview, cost estimation, stored catalog and assumptions.
+- Dynamic cost calculations based on selected resources and usage quantities.
+
+The redesigned interface preserves the existing Floci Pricing API integration, pricing calculations and reusable catalog storage.
+
 ## Pricing Source and Assumptions
 
 -Pricing source: Floci Pricing API.

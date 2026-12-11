@@ -14,6 +14,19 @@ The Intelligent Cost Optimizer uses a rule-based analysis to identify cloud cost
 - Evaluate budget and cost reduction targets.
 - Display interactive tables, filters and charts through Streamlit.
 
+## Dashboard Interface
+
+The Cost Optimizer provides a wide-layout interactive dashboard with:
+
+- Sidebar controls for monthly budget and target cost reduction.
+- KPI cards displaying original cost, optimized cost, monthly savings and annual savings.
+- Interactive savings distribution and strategy comparison charts.
+- Ranked optimization recommendations with strategy filtering.
+- Dedicated tabs for overview, recommendations, budget analysis and methodology.
+- Dynamically generated optimization findings and budget evaluations.
+
+The redesigned interface preserves the existing rule-based optimization engine, pricing assumptions and integration with Module 10.
+
 ## Data Sources and Integration
 
 - `data/sample/optimization_resources.csv`: Ten simulated infrastructure resources.

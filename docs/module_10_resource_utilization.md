@@ -15,6 +15,19 @@ The Resource Utilization and Rightsizing module analyzes EC2 resource utilizatio
 - Calculate monthly and annual potential savings.
 - Display utilization charts and recommendations through Streamlit.
 
+## Dashboard Interface
+
+The Resource Utilization dashboard provides a wide-layout interactive interface with:
+
+- Sidebar filters for utilization status, instance type and rightsizing candidates.
+- KPI cards displaying resource counts, underutilized resources, overloaded resources and rightsizing candidates.
+- A resource health distribution chart.
+- An interactive CPU and memory utilization scatter plot with threshold indicators.
+- Detailed utilization analysis and rightsizing recommendations.
+- Dedicated tabs for utilization overview, rightsizing, financial impact and methodology.
+
+The redesigned interface preserves the existing utilization classification rules, projected capacity calculations and pricing integration.
+
 ## Data Source
 
 The module uses `data/sample/resource_utilization.csv`, containing ten simulated EC2 resources with different utilization patterns.
