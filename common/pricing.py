@@ -1,9 +1,10 @@
-"""Documented price assumptions used by Modules 6, 12 and 13.
+"""Documented price assumptions (fallback values).
 
 These are approximate AWS public list prices for us-east-1 (Linux, On-Demand).
-They are NOT retrieved from the Floci Pricing API. When Module 1 (Pricing
-Explorer) can supply real values, replace the numbers here in one place and
-every page picks them up.
+Modules 6, 12 and 13 retrieve their prices from the Floci Pricing API through
+`common/floci_pricing.py` and only use a value from this file when Floci has
+no matching product; each such price is labelled "Documented assumption" on
+the page.
 """
 from common.data import HOURS_PER_MONTH
 
@@ -11,7 +12,7 @@ REGION = "us-east-1"
 
 PRICING_SOURCE = (
     "Documented assumptions based on approximate AWS public list prices "
-    "(us-east-1, Linux, On-Demand). Not retrieved from the Floci Pricing API."
+    "(us-east-1, Linux, On-Demand)."
 )
 
 # EC2 On-Demand, USD per instance-hour
